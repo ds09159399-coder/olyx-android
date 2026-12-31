@@ -24,9 +24,10 @@ object OlyxActionExecutor {
                 "launch_app", "open_app" -> launchAppByName(context, target)
                 "dial", "call" -> {
                     val number = target.replace(Regex("[^0-9+]"), "")
-                    if (number.isNotEmpty()) {
+if (number.isNotEmpty()) {
                         startActivitySafe(context, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
-                    }
+                    } else Unit
+  
                 }
                 "whatsapp" -> {
                     val cleanPhone = target.replace(Regex("[^0-9]"), "")
