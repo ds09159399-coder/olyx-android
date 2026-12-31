@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Olyx</string>
+    <string name="olyx_accessibility_desc">Allows Olyx to execute your voice commands across apps (tap, scroll, type, Back, Home, Recents, Notifications).</string>
+</resources>
