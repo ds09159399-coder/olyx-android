@@ -15,84 +15,100 @@ object OlyxActionExecutor {
     }
 
     fun execute(context: Context, action: OlyxAction) {
-        val type = action.type.lowercase()
+        val type = action.type.lowercase().trim()
         val target = action.target.trim()
-        val msg = action.message.trim()
+        val message = action.message.trim()
 
         runCatching {
             when (type) {
-                "launch_app" -> launchAppByName(context, target)
-                "dial" -> context.startActivity(
-                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:${target.replace(" ", "")}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                "whatsapp" -> {
-                    val phone = target.replace(Regex("[^0-9]"), "")
-                    val uri = if (phone.isNotEmpty()) {
-                        Uri.parse("https://wa.me/$phone?text=${Uri.encode(msg)}")
-                    } else {
-                        Uri.parse("https://wa.me/?text=${Uri.encode(msg)}")
+                "launch_app", "open_app" -> launchAppByName(context, target)
+                "dial", "call" -> {
+                    val number = target.replace(Regex("[^0-9+]"), "")
+                    if (number.isNotEmpty()) {
+                        startActivitySafe(context, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
                     }
-                    context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
-                "youtube" -> context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(target)}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                "web_search" -> context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(target)}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                "maps" -> context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encode(target)}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                "open_url" -> {
-                    val full = if (target.startsWith("http")) target else "https://$target"
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(full)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "whatsapp" -> {
+                    val cleanPhone = target.replace(Regex("[^0-9]"), "")
+                    val uri = if (cleanPhone.isNotEmpty()) {
+                        Uri.parse("https://wa.me/$cleanPhone?text=${Uri.encode(message)}")
+                    } else {
+                        Uri.parse("https://api.whatsapp.com/send?text=${Uri.encode(message)}")
+                    }
+                    startActivitySafe(context, Intent(Intent.ACTION_VIEW, uri))
+                }
+                "youtube" -> {
+                    val q = Uri.encode(target.ifBlank { message })
+                    startActivitySafe(
+                        context,
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q"))
+                    )
+                }
+                "web_search", "google_search", "search" -> {
+                    val q = Uri.encode(target.ifBlank { message })
+                    startActivitySafe(
+                        context,
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q"))
+                    )
+                }
+                "maps", "navigate" -> {
+                    val q = Uri.encode(target.ifBlank { message })
+                    startActivitySafe(
+                        context,
+                        Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$q"))
+                    )
+                }
+                "open_url", "url" -> {
+                    val url = if (target.startsWith("http://") || target.startsWith("https://")) {
+                        target
+                    } else {
+                        "https://$target"
+                    }
+                    startActivitySafe(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
                 "email" -> {
-                    val parts = msg.split("|")
-                    val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$target")).apply {
-                        putExtra(Intent.EXTRA_SUBJECT, parts.getOrElse(0) { "" })
-                        putExtra(Intent.EXTRA_TEXT, parts.getOrElse(1) { "" })
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$target")).apply {
+                        putExtra(Intent.EXTRA_TEXT, message)
                     }
-                    context.startActivity(i)
+                    startActivitySafe(context, intent)
                 }
                 "alarm" -> {
-                    val hm = target.split(":")
-                    val i = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-                        putExtra(AlarmClock.EXTRA_HOUR, hm.getOrNull(0)?.toIntOrNull() ?: 7)
-                        putExtra(AlarmClock.EXTRA_MINUTES, hm.getOrNull(1)?.toIntOrNull() ?: 0)
-                        putExtra(AlarmClock.EXTRA_MESSAGE, msg.ifEmpty { "Olyx Alarm" })
+                    val parts = target.split(":")
+                    val hour = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: 7
+                    val minute = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
+                    val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                        putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
+                        putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
+                        putExtra(AlarmClock.EXTRA_MESSAGE, message.ifBlank { "Olyx Alarm" })
                         putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    context.startActivity(i)
+                    startActivitySafe(context, intent)
                 }
-                "torch_on" -> setTorch(context, true)
-                "torch_off" -> setTorch(context, false)
+                "torch_on", "flashlight_on" -> setTorch(context, true)
+                "torch_off", "flashlight_off" -> setTorch(context, false)
                 "volume_up" -> adjustVolume(context, AudioManager.ADJUST_RAISE)
                 "volume_down" -> adjustVolume(context, AudioManager.ADJUST_LOWER)
                 "volume_mute" -> adjustVolume(context, AudioManager.ADJUST_MUTE)
-                "volume_max" -> {
-                    val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
-                }
-                "wifi_settings" -> context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                "bt_settings" -> context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "volume_max" -> setVolumeMax(context)
+                "wifi_settings" -> startActivitySafe(context, Intent(Settings.ACTION_WIFI_SETTINGS))
+                "bt_settings", "bluetooth_settings" -> startActivitySafe(context, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                "accessibility_settings" -> startActivitySafe(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 "ui_back" -> OlyxAccessibilityService.instance?.goBack()
                 "ui_home" -> OlyxAccessibilityService.instance?.goHome()
                 "ui_recents" -> OlyxAccessibilityService.instance?.openRecents()
                 "ui_notifications" -> OlyxAccessibilityService.instance?.openNotifications()
                 "ui_scroll_down" -> OlyxAccessibilityService.instance?.swipe(down = true)
                 "ui_scroll_up" -> OlyxAccessibilityService.instance?.swipe(down = false)
-                "ui_tap_text" -> OlyxAccessibilityService.instance?.tapByText(target)
-                "ui_type_text" -> OlyxAccessibilityService.instance?.typeText(target)
+                "ui_tap_text" -> OlyxAccessibilityService.instance?.tapByText(target.ifBlank { message })
+                "ui_type_text" -> OlyxAccessibilityService.instance?.typeText(target.ifBlank { message })
                 else -> Unit
             }
         }
+    }
+
+    private fun startActivitySafe(context: Context, intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 
     private fun setTorch(context: Context, on: Boolean) {
@@ -106,14 +122,30 @@ object OlyxActionExecutor {
         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
     }
 
+    private fun setVolumeMax(context: Context) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, max, AudioManager.FLAG_SHOW_UI)
+    }
+
     private fun launchAppByName(context: Context, query: String) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return
         val pm = context.packageManager
-        val needle = query.lowercase().trim()
-        val match = pm.getInstalledApplications(0).firstOrNull { app ->
-            pm.getApplicationLabel(app).toString().lowercase().contains(needle)
-        } ?: return
-        val launch = pm.getLaunchIntentForPackage(match.packageName) ?: return
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launch)
+
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+        val exact = apps.firstOrNull {
+            it.loadLabel(pm).toString().trim().lowercase() == q
+        }
+        val contains = exact ?: apps.firstOrNull {
+            val label = it.loadLabel(pm).toString().trim().lowercase()
+            label.contains(q) || it.activityInfo.packageName.lowercase().contains(q)
+        }
+        val pkg = contains?.activityInfo?.packageName ?: return
+        val launchIntent = pm.getLaunchIntentForPackage(pkg) ?: return
+        startActivitySafe(context, launchIntent)
     }
 }

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Olyx_Assistant"
+rootProject.name = "Olyx_Pro"
 include(":app")

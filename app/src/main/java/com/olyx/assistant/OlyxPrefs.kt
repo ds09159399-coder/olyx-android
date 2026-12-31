@@ -1,40 +1,64 @@
 package com.olyx.assistant
 
 import android.content.Context
-import android.content.SharedPreferences
 
-class OlyxPrefs(context: Context) {
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("olyx_prefs", Context.MODE_PRIVATE)
+object OlyxPrefs {
+    private const val PREF_NAME = "olyx_pro_prefs"
 
-    var baseUrl: String
-        get() = prefs.getString("base_url", "https://kai-backend-4d16.onrender.com") ?: ""
-        set(value) = prefs.edit().putString("base_url", value.trim().trimEnd('/')).apply()
+    const val DEFAULT_BACKEND_URL = "https://kai-backend-4d16.onrender.com"
 
-    var token: String
-        get() = prefs.getString("token", "") ?: ""
-        set(value) = prefs.edit().putString("token", value).apply()
+    private const val KEY_BACKEND_URL = "backend_url"
+    private const val KEY_TOKEN = "jwt_token"
+    private const val KEY_USERNAME = "username"
+    private const val KEY_DISPLAY_NAME = "display_name"
+    private const val KEY_WAKE_ENABLED = "wake_enabled"
+    private const val KEY_SERVER_TTS = "server_tts"
 
-    var displayName: String
-        get() = prefs.getString("display_name", "") ?: ""
-        set(value) = prefs.edit().putString("display_name", value).apply()
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
-    var username: String
-        get() = prefs.getString("username", "") ?: ""
-        set(value) = prefs.edit().putString("username", value).apply()
+    fun getBackendUrl(ctx: Context): String {
+        val raw = prefs(ctx).getString(KEY_BACKEND_URL, DEFAULT_BACKEND_URL)?.trim().orEmpty()
+        return if (raw.isEmpty()) DEFAULT_BACKEND_URL else raw.trimEnd('/')
+    }
 
-    var bgEnabled: Boolean
-        get() = prefs.getBoolean("bg_enabled", true)
-        set(value) = prefs.edit().putBoolean("bg_enabled", value).apply()
+    fun setBackendUrl(ctx: Context, url: String) {
+        val cleaned = url.trim().trimEnd('/').ifEmpty { DEFAULT_BACKEND_URL }
+        prefs(ctx).edit().putString(KEY_BACKEND_URL, cleaned).apply()
+    }
 
-    val isLoggedIn: Boolean
-        get() = token.isNotEmpty() && baseUrl.isNotEmpty()
+    fun getToken(ctx: Context): String = prefs(ctx).getString(KEY_TOKEN, "") ?: ""
 
-    fun logout() {
-        prefs.edit()
-            .remove("token")
-            .remove("display_name")
-            .remove("username")
+    fun getUsername(ctx: Context): String = prefs(ctx).getString(KEY_USERNAME, "") ?: ""
+
+    fun getDisplayName(ctx: Context): String = prefs(ctx).getString(KEY_DISPLAY_NAME, "") ?: ""
+
+    fun isLoggedIn(ctx: Context): Boolean = getToken(ctx).isNotBlank()
+
+    fun saveSession(ctx: Context, token: String, username: String, displayName: String) {
+        prefs(ctx).edit()
+            .putString(KEY_TOKEN, token)
+            .putString(KEY_USERNAME, username)
+            .putString(KEY_DISPLAY_NAME, displayName.ifBlank { username })
             .apply()
+    }
+
+    fun clearSession(ctx: Context) {
+        prefs(ctx).edit()
+            .remove(KEY_TOKEN)
+            .remove(KEY_USERNAME)
+            .remove(KEY_DISPLAY_NAME)
+            .apply()
+    }
+
+    fun isWakeEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WAKE_ENABLED, true)
+
+    fun setWakeEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_WAKE_ENABLED, enabled).apply()
+    }
+
+    fun isServerTtsEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SERVER_TTS, true)
+
+    fun setServerTtsEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SERVER_TTS, enabled).apply()
     }
 }
