@@ -90,6 +90,7 @@ object OlyxActionExecutor {
                 "ui_scroll_up" -> OlyxAccessibilityService.instance?.swipe(down = false)
                 "ui_tap_text" -> OlyxAccessibilityService.instance?.tapByText(target)
                 "ui_type_text" -> OlyxAccessibilityService.instance?.typeText(target)
+                else -> Unit
             }
         }
     }
