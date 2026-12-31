@@ -1,21 +1,23 @@
-# Olyx Android Pro (No-PC, ₹0 Free Tier)
+# Olyx Android Final (v5.0.0)
 
-Upgraded native Android Kotlin assistant that plugs directly into your **already-live Render backend** (`https://kai-backend-4d16.onrender.com`) with **zero backend changes needed**.
+Complete, single-package native Android Kotlin voice assistant plugged directly into your live Render backend (`https://kai-backend-4d16.onrender.com`).
 
-## What's Upgraded
-1. **Modern Dark Obsidian UI**: Animated 60fps glowing orb (`OlyxOrbView`) reacting to `IDLE`, `LISTENING`, `THINKING`, and `SPEAKING`, glassmorphic chat bubbles with provider badges, quick-action chips, floating pill input bar, and built-in Tasks dialog.
-2. **HD Natural Voice (`edge-tts`)**: Streams human-like `en-IN-PrabhatNeural` MP3 audio directly from your live Render `/tts` endpoint with instant stop/barge-in. Falls back to offline device TTS only if the network drops.
-3. **100% Free Offline Wake-Word (Vosk)**: No Picovoice key, no paid subscription. Downloads `vosk-model-small-en-in-0.4.zip` (~36 MB) once inside the app and listens 24/7 in a foreground service for `"Hey Olyx"` (plus persistent notification `Speak` / `Stop` buttons).
-4. **Full Android Device Control**: App launch by name, Flashlight, Volume, Call/Dial, WhatsApp, YouTube, Google Search, Maps, Alarm, Email, Wi-Fi/BT settings, and Accessibility UI actions (`back`, `home`, `recents`, `notifications`, `scroll`, `tap`, `type`).
-5. **Clean GitHub Actions Build**: Uses `actions/setup-java@v5` and includes exhaustive `when` branches (`else -> Unit`).
+## What's Included
+- **Custom Olyx App Logo**: Futuristic cyan/indigo orbital ring icon across all Android launcher densities (`mipmap-mdpi` to `mipmap-xxxhdpi`, square & round).
+- **Hands-Free 24/7 Voice (`OlyxWakeService`)**: Free offline **Vosk** free-form wake-word detection (`"hey"`, `"olyx"`, `"olix"`, `"alex"`, `"alice"`, `"suno"`) with download % progress, plus in-app **`Live Talk`** continuous conversation mode (no tapping between replies).
+- **Full Phone Control**:
+  - **Direct Call** (`OlyxContactResolver` + `CALL_PHONE` / `ACTION_CALL`): say *"Call Mummy"* or *"Call Rahul"*.
+  - **WhatsApp Auto-Send** (`wa.me` + Accessibility auto-tap **Send**).
+  - **Direct SMS** (`SEND_SMS` / `SmsManager`).
+  - **System & App Control**: open any app by name, YouTube, Maps, Google Search, Alarm, Flashlight ON/OFF, Volume Up/Down/Max/Mute, Wi-Fi/Bluetooth settings, Back/Home/Recents/Notifications/Scroll/Tap/Type.
+- **Better Voice (`OlyxVoicePlayer`)**: Streams natural `edge-tts` MP3 from `/tts` (`HD Voice`) and automatically picks the highest-quality neural/network `en-IN` / `hi-IN` Google voice installed on the device as fallback (`Local Voice`).
+- **Background Survival**: Prompts once to disable battery optimization so Android keeps Olyx alive even with the screen off.
+- **Signed Release APK**: GitHub Actions automatically signs the APK with V1/V2/V3 release signing (`isDebuggable = false`).
 
-## Upload & Build (3 Quick Steps)
-1. **Extract `olyx_android_pro.zip`**, then upload/replace the `app/`, `build.gradle.kts`, `settings.gradle.kts`, and `gradle.properties` files in your **`olyx-android`** GitHub repo.
-2. **Check `.github/workflows/build-apk.yml`** in the GitHub web UI (Windows drag-and-drop skips hidden `.github` folders). Make sure it matches the workflow included in this zip so it outputs `olyx-pro-apk`.
-3. Open **GitHub → Actions**, wait ~2 minutes for the green check, download **`olyx-pro-apk`**, extract & install.
+## Note About Google Play Protect
+Because this APK is **sideloaded outside Google Play Store** and uses sensitive permissions (`Accessibility`, `Call`, `SMS`, `Contacts`, `Mic`), Android Play Protect always shows a one-time warning on first install — even for properly signed release APKs. That's an Android OS security rule; only publishing on Google Play Store (paid developer account) removes it completely. Simply tap **More details → Install anyway** once.
 
-## First-Time Phone Setup
-- Log in with your existing Render account (backend URL is pre-filled).
-- Allow **Microphone** and **Notifications** permissions when prompted.
-- Tap **Access OFF** at the top to enable **Olyx Assistant** in Accessibility Settings for screen control.
-- Wait 10–30 seconds on first launch while the free ~36 MB offline Vosk wake model downloads once. After that, say **"Hey Olyx"** anytime!
+## Upload & Build (One-Time)
+1. Extract **`olyx_android_final.zip`** and replace `app/`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties` in your **`olyx-android`** GitHub repo.
+2. *(Optional but recommended)* Update `.github/workflows/build-apk.yml` in the GitHub web UI to match the included workflow so it builds the **signed release APK** (`olyx-final-apk`).
+3. Wait ~2 minutes for the green tick in **Actions**, download the APK, install, and allow **Mic + Contacts + Phone + SMS + Notifications + Battery Unrestricted + Accessibility**.
