@@ -13,6 +13,8 @@ object OlyxPrefs {
     private const val KEY_DISPLAY_NAME = "display_name"
     private const val KEY_WAKE_ENABLED = "wake_enabled"
     private const val KEY_SERVER_TTS = "server_tts"
+    private const val KEY_VOICE_MATCH_ENABLED = "voice_match_enabled"
+    private const val KEY_VOICE_PROFILE = "voice_profile_vec"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
@@ -27,11 +29,8 @@ object OlyxPrefs {
     }
 
     fun getToken(ctx: Context): String = prefs(ctx).getString(KEY_TOKEN, "") ?: ""
-
     fun getUsername(ctx: Context): String = prefs(ctx).getString(KEY_USERNAME, "") ?: ""
-
     fun getDisplayName(ctx: Context): String = prefs(ctx).getString(KEY_DISPLAY_NAME, "") ?: ""
-
     fun isLoggedIn(ctx: Context): Boolean = getToken(ctx).isNotBlank()
 
     fun saveSession(ctx: Context, token: String, username: String, displayName: String) {
@@ -51,14 +50,26 @@ object OlyxPrefs {
     }
 
     fun isWakeEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_WAKE_ENABLED, true)
-
     fun setWakeEnabled(ctx: Context, enabled: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_WAKE_ENABLED, enabled).apply()
     }
 
     fun isServerTtsEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SERVER_TTS, true)
-
     fun setServerTtsEnabled(ctx: Context, enabled: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_SERVER_TTS, enabled).apply()
     }
+
+    fun isVoiceMatchEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_VOICE_MATCH_ENABLED, false)
+    fun setVoiceMatchEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_VOICE_MATCH_ENABLED, enabled).apply()
+    }
+
+    fun getVoiceProfile(ctx: Context): String = prefs(ctx).getString(KEY_VOICE_PROFILE, "") ?: ""
+    fun saveVoiceProfile(ctx: Context, encoded: String) {
+        prefs(ctx).edit()
+            .putString(KEY_VOICE_PROFILE, encoded)
+            .putBoolean(KEY_VOICE_MATCH_ENABLED, encoded.isNotBlank())
+            .apply()
+    }
+    fun hasVoiceProfile(ctx: Context): Boolean = getVoiceProfile(ctx).isNotBlank()
 }

@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,15 +22,47 @@ class OlyxVoicePlayer(private val context: Context) {
     private var fallbackTts: TextToSpeech? = null
     private var ttsReady = false
     private var currentOnDone: (() -> Unit)? = null
+    var lastSourceLabel: String = "HD Voice"
+        private set
 
     init {
         fallbackTts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                fallbackTts?.language = Locale("en", "IN")
-                fallbackTts?.setSpeechRate(1.0f)
-                fallbackTts?.setPitch(0.98f)
+                pickBestNaturalVoice(fallbackTts)
+                fallbackTts?.setSpeechRate(0.98f)
+                fallbackTts?.setPitch(0.96f)
                 ttsReady = true
             }
+        }
+    }
+
+    private fun pickBestNaturalVoice(tts: TextToSpeech?) {
+        if (tts == null) return
+        val voices = runCatching { tts.voices?.toList().orEmpty() }.getOrDefault(emptyList())
+        if (voices.isEmpty()) {
+            tts.language = Locale("en", "IN")
+            return
+        }
+        // Prefer highest-quality Indian English / Hindi natural Google voices
+        val scored = voices.mapNotNull { v ->
+            val lang = v.locale?.language?.lowercase().orEmpty()
+            val country = v.locale?.country?.uppercase().orEmpty()
+            if (lang != "en" && lang != "hi") return@mapNotNull null
+            var score = v.quality
+            if (country == "IN") score += 250
+            if (lang == "hi" && country == "IN") score += 40
+            if (v.name.contains("network", ignoreCase = true)) score += 180
+            if (v.name.contains("neural", ignoreCase = true)) score += 200
+            if (v.name.contains("wavenet", ignoreCase = true)) score += 200
+            if (v.quality >= Voice.QUALITY_HIGH) score += 120
+            v to score
+        }.sortedByDescending { it.second }
+
+        val best = scored.firstOrNull()?.first
+        if (best != null) {
+            runCatching { tts.voice = best }
+        } else {
+            tts.language = Locale("en", "IN")
         }
     }
 
@@ -52,18 +85,22 @@ class OlyxVoicePlayer(private val context: Context) {
             scope.launch {
                 val mp3Bytes = OlyxApi.fetchTtsAudio(context, cleaned)
                 if (mp3Bytes != null && mp3Bytes.isNotEmpty()) {
-                    playMp3Bytes(mp3Bytes, onStart, onDone)
+                    lastSourceLabel = "HD Voice"
+                    playMp3Bytes(mp3Bytes, cleaned, onStart, onDone)
                 } else {
+                    lastSourceLabel = "Local Voice"
                     speakOffline(cleaned, onStart, onDone)
                 }
             }
         } else {
+            lastSourceLabel = "Local Voice"
             speakOffline(cleaned, onStart, onDone)
         }
     }
 
     private suspend fun playMp3Bytes(
         bytes: ByteArray,
+        fallbackText: String,
         onStart: (() -> Unit)?,
         onDone: (() -> Unit)?
     ) {
@@ -75,7 +112,7 @@ class OlyxVoicePlayer(private val context: Context) {
             }.getOrNull()
         }
         if (tempFile == null) {
-            speakOffline("Response ready.", onStart, onDone)
+            speakOffline(fallbackText, onStart, onDone)
             return
         }
 
@@ -101,15 +138,13 @@ class OlyxVoicePlayer(private val context: Context) {
             }
             mp.setOnErrorListener { _, _, _ ->
                 cleanupPlayer(tempFile)
-                speakOffline(" ", onStart, onDone)
+                speakOffline(fallbackText, onStart, onDone)
                 true
             }
             mp.prepareAsync()
         } catch (_: Exception) {
             cleanupPlayer(tempFile)
-            val cb = currentOnDone
-            currentOnDone = null
-            cb?.invoke()
+            speakOffline(fallbackText, onStart, onDone)
         }
     }
 

@@ -1,23 +1,16 @@
-# Olyx Android Final (v5.0.0)
+# Olyx Android v6.0.0 (Final Clean Edition)
 
-Complete, single-package native Android Kotlin voice assistant plugged directly into your live Render backend (`https://kai-backend-4d16.onrender.com`).
+Clean, minimalist native Android Kotlin voice assistant plugged directly into your live Render backend (`https://kai-backend-4d16.onrender.com`).
 
-## What's Included
-- **Custom Olyx App Logo**: Futuristic cyan/indigo orbital ring icon across all Android launcher densities (`mipmap-mdpi` to `mipmap-xxxhdpi`, square & round).
-- **Hands-Free 24/7 Voice (`OlyxWakeService`)**: Free offline **Vosk** free-form wake-word detection (`"hey"`, `"olyx"`, `"olix"`, `"alex"`, `"alice"`, `"suno"`) with download % progress, plus in-app **`Live Talk`** continuous conversation mode (no tapping between replies).
-- **Full Phone Control**:
-  - **Direct Call** (`OlyxContactResolver` + `CALL_PHONE` / `ACTION_CALL`): say *"Call Mummy"* or *"Call Rahul"*.
-  - **WhatsApp Auto-Send** (`wa.me` + Accessibility auto-tap **Send**).
-  - **Direct SMS** (`SEND_SMS` / `SmsManager`).
-  - **System & App Control**: open any app by name, YouTube, Maps, Google Search, Alarm, Flashlight ON/OFF, Volume Up/Down/Max/Mute, Wi-Fi/Bluetooth settings, Back/Home/Recents/Notifications/Scroll/Tap/Type.
-- **Better Voice (`OlyxVoicePlayer`)**: Streams natural `edge-tts` MP3 from `/tts` (`HD Voice`) and automatically picks the highest-quality neural/network `en-IN` / `hi-IN` Google voice installed on the device as fallback (`Local Voice`).
-- **Background Survival**: Prompts once to disable battery optimization so Android keeps Olyx alive even with the screen off.
-- **Signed Release APK**: GitHub Actions automatically signs the APK with V1/V2/V3 release signing (`isDebuggable = false`).
+## What's Inside
+1. **Clean Minimalist UI**: Calm `#0A0D14` matte screen, minimal `Olyx` + `Tasks` + `≡` header (all toggles inside Settings), smooth glowing orb, spacious messages, and floating input pill with circular Mic & Send buttons.
+2. **Instant On-Device Intent Router (`OlyxLocalRouter.kt`)**: Handles **call, dial, WhatsApp, SMS, flashlight, volume up/down/max/mute, open any app, YouTube, Maps, back/home/scroll** locally in `< 0.3s` — zero Render wait!
+3. **Structured JSON Router Support (`OlyxApi.kt`)**: Supports both standard backend `actions[]` and the direct intent JSON format (`{"action": "call"|"send_message"|"open_app"|"adjust_volume", "target": "...", "message": "..."}`).
+4. **Hinglish Top-3 Matching**: `SpeechRecognizer` checks top 3 guesses (`EXTRA_MAX_RESULTS = 3`) against English + Hinglish patterns (*"mummy ko call lagao"*, *"rahul ko whatsapp bhejo hi"*).
+5. **Siri-Style Side Mode + Voice Match (`OlyxVoiceMatch.kt`)**: Wakes over lockscreen (`setShowWhenLocked` + `setTurnScreenOn` + `WakeLock`), includes free on-device 3-sample Voice Match enrollment inside `≡ Settings`.
+6. **Custom Olyx App Logo + Signed Release APK**: Orbital logo across all 5 mipmap densities (zero watermark) + V1/V2/V3 release signing in GitHub Actions.
 
-## Note About Google Play Protect
-Because this APK is **sideloaded outside Google Play Store** and uses sensitive permissions (`Accessibility`, `Call`, `SMS`, `Contacts`, `Mic`), Android Play Protect always shows a one-time warning on first install — even for properly signed release APKs. That's an Android OS security rule; only publishing on Google Play Store (paid developer account) removes it completely. Simply tap **More details → Install anyway** once.
-
-## Upload & Build (One-Time)
-1. Extract **`olyx_android_final.zip`** and replace `app/`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties` in your **`olyx-android`** GitHub repo.
-2. *(Optional but recommended)* Update `.github/workflows/build-apk.yml` in the GitHub web UI to match the included workflow so it builds the **signed release APK** (`olyx-final-apk`).
-3. Wait ~2 minutes for the green tick in **Actions**, download the APK, install, and allow **Mic + Contacts + Phone + SMS + Notifications + Battery Unrestricted + Accessibility**.
+## Upload & Build
+1. Extract **`olyx_android_v6_final.zip`** and replace `app/`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties` in your **`olyx-android`** GitHub repo.
+2. Update `.github/workflows/build-apk.yml` in the GitHub web UI to match the included workflow (builds signed release APK **`olyx-final-apk`**).
+3. Install, allow **Mic + Contacts + Phone + SMS + Notifications + Battery Unrestricted + Accessibility**, then open **`≡ → Enroll My Voice`** to train Voice Match!

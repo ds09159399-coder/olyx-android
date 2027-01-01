@@ -1,14 +1,24 @@
 package com.olyx.assistant
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.telephony.SmsManager
+import android.widget.Toast
+import androidx.core.content.ContextCompat
 
 object OlyxActionExecutor {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun executeAll(context: Context, actions: List<OlyxAction>) {
         actions.forEach { execute(context, it) }
@@ -22,22 +32,57 @@ object OlyxActionExecutor {
         runCatching {
             when (type) {
                 "launch_app", "open_app" -> launchAppByName(context, target)
+
                 "dial", "call" -> {
-                    val number = target.replace(Regex("[^0-9+]"), "")
-if (number.isNotEmpty()) {
-                        startActivitySafe(context, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
-                    } else Unit
-  
+                    val number = OlyxContactResolver.resolvePhone(context, target)
+                    if (number.isNotEmpty()) {
+                        placeCall(context, number)
+                    } else {
+                        showToast(context, "Contact \"$target\" not found")
+                    }
                 }
-                "whatsapp" -> {
-                    val cleanPhone = target.replace(Regex("[^0-9]"), "")
+
+                "whatsapp", "send_whatsapp" -> {
+                    val resolved = OlyxContactResolver.resolvePhone(context, target)
+                    var cleanPhone = resolved.replace(Regex("[^0-9]"), "")
+                    if (cleanPhone.length == 10) cleanPhone = "91$cleanPhone"
                     val uri = if (cleanPhone.isNotEmpty()) {
                         Uri.parse("https://wa.me/$cleanPhone?text=${Uri.encode(message)}")
                     } else {
                         Uri.parse("https://api.whatsapp.com/send?text=${Uri.encode(message)}")
                     }
                     startActivitySafe(context, Intent(Intent.ACTION_VIEW, uri))
+                    if (message.isNotEmpty() && OlyxAccessibilityService.isEnabled()) {
+                        scheduleAutoTapSend(attempts = 3)
+                    }
                 }
+
+                "sms", "send_sms", "message", "send_message" -> {
+                    val number = OlyxContactResolver.resolvePhone(context, target)
+                    if (number.isNotEmpty() && message.isNotEmpty()) {
+                        sendSmsDirect(context, number, message)
+                    } else if (number.isNotEmpty()) {
+                        startActivitySafe(
+                            context,
+                            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
+                                putExtra("sms_body", message)
+                            }
+                        )
+                    } else {
+                        showToast(context, "Contact \"$target\" not found")
+                    }
+                }
+
+                "adjust_volume" -> {
+                    when (target.lowercase()) {
+                        "up", "raise", "high" -> adjustVolume(context, AudioManager.ADJUST_RAISE)
+                        "down", "lower", "low" -> adjustVolume(context, AudioManager.ADJUST_LOWER)
+                        "max", "full" -> setVolumeMax(context)
+                        "mute", "silent" -> adjustVolume(context, AudioManager.ADJUST_MUTE)
+                        else -> Unit
+                    }
+                }
+
                 "youtube" -> {
                     val q = Uri.encode(target.ifBlank { message })
                     startActivitySafe(
@@ -45,6 +90,7 @@ if (number.isNotEmpty()) {
                         Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q"))
                     )
                 }
+
                 "web_search", "google_search", "search" -> {
                     val q = Uri.encode(target.ifBlank { message })
                     startActivitySafe(
@@ -52,6 +98,7 @@ if (number.isNotEmpty()) {
                         Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q"))
                     )
                 }
+
                 "maps", "navigate" -> {
                     val q = Uri.encode(target.ifBlank { message })
                     startActivitySafe(
@@ -59,6 +106,7 @@ if (number.isNotEmpty()) {
                         Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$q"))
                     )
                 }
+
                 "open_url", "url" -> {
                     val url = if (target.startsWith("http://") || target.startsWith("https://")) {
                         target
@@ -67,12 +115,14 @@ if (number.isNotEmpty()) {
                     }
                     startActivitySafe(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
+
                 "email" -> {
                     val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$target")).apply {
                         putExtra(Intent.EXTRA_TEXT, message)
                     }
                     startActivitySafe(context, intent)
                 }
+
                 "alarm" -> {
                     val parts = target.split(":")
                     val hour = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: 7
@@ -85,6 +135,7 @@ if (number.isNotEmpty()) {
                     }
                     startActivitySafe(context, intent)
                 }
+
                 "torch_on", "flashlight_on" -> setTorch(context, true)
                 "torch_off", "flashlight_off" -> setTorch(context, false)
                 "volume_up" -> adjustVolume(context, AudioManager.ADJUST_RAISE)
@@ -104,7 +155,68 @@ if (number.isNotEmpty()) {
                 "ui_type_text" -> OlyxAccessibilityService.instance?.typeText(target.ifBlank { message })
                 else -> Unit
             }
+            Unit
         }
+    }
+
+    private fun placeCall(context: Context, number: String) {
+        val hasCallPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+        val action = if (hasCallPermission) Intent.ACTION_CALL else Intent.ACTION_DIAL
+        startActivitySafe(context, Intent(action, Uri.parse("tel:$number")))
+    }
+
+    private fun sendSmsDirect(context: Context, number: String, message: String) {
+        val hasSmsPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.SEND_SMS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasSmsPermission) {
+            runCatching {
+                val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    context.getSystemService(SmsManager::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
+                smsManager.sendTextMessage(number, null, message, null, null)
+                showToast(context, "SMS sent to $number")
+            }.onFailure {
+                startActivitySafe(
+                    context,
+                    Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
+                        putExtra("sms_body", message)
+                    }
+                )
+            }
+        } else {
+            startActivitySafe(
+                context,
+                Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
+                    putExtra("sms_body", message)
+                }
+            )
+        }
+    }
+
+    private fun scheduleAutoTapSend(attempts: Int) {
+        var remaining = attempts
+        fun tryTap() {
+            if (remaining <= 0) return
+            remaining--
+            mainHandler.postDelayed({
+                val svc = OlyxAccessibilityService.instance ?: return@postDelayed
+                val tapped = svc.tapByText("Send")
+                if (!tapped && remaining > 0) tryTap()
+            }, 1400L)
+        }
+        tryTap()
+    }
+
+    private fun showToast(context: Context, msg: String) {
+        mainHandler.post { Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
     }
 
     private fun startActivitySafe(context: Context, intent: Intent) {

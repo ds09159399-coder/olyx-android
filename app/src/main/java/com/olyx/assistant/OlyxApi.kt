@@ -48,9 +48,9 @@ object OlyxApi {
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(40, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(40, TimeUnit.SECONDS)
+        .connectTimeout(35, TimeUnit.SECONDS)
+        .readTimeout(55, TimeUnit.SECONDS)
+        .writeTimeout(35, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -83,14 +83,14 @@ object OlyxApi {
                 client.newCall(request).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     if (resp.code in 502..504 && attempt < retries) {
-                        Thread.sleep(1500)
+                        Thread.sleep(1200)
                         return@repeat
                     }
                     return resp.code to body
                 }
             } catch (e: IOException) {
                 lastException = e
-                if (attempt < retries) Thread.sleep(1200)
+                if (attempt < retries) Thread.sleep(1000)
             }
         }
         throw lastException ?: IOException("Network request failed")
@@ -175,21 +175,69 @@ object OlyxApi {
                     error(parseError(body, code))
                 }
                 val obj = JSONObject(body)
-                val reply = obj.optString("reply").ifBlank { "Done." }
+                var reply = obj.optString("reply").trim()
                 val provider = obj.optString("provider").ifBlank { "olyx" }
-                val actionsArr = obj.optJSONArray("actions") ?: JSONArray()
                 val actions = mutableListOf<OlyxAction>()
+
+                // 1. Standard actions array from backend
+                val actionsArr = obj.optJSONArray("actions") ?: JSONArray()
                 for (i in 0 until actionsArr.length()) {
                     val a = actionsArr.optJSONObject(i) ?: continue
-                    actions.add(
-                        OlyxAction(
-                            type = a.optString("type").trim(),
-                            target = a.optString("target").trim(),
-                            message = a.optString("message").trim()
+                    val type = a.optString("type").ifBlank { a.optString("action") }.trim()
+                    if (type.isNotEmpty()) {
+                        actions.add(
+                            OlyxAction(
+                                type = type,
+                                target = a.optString("target").trim(),
+                                message = a.optString("message").trim()
+                            )
                         )
-                    )
+                    }
                 }
-                ChatResponse(reply = reply, actions = actions, provider = provider)
+
+                // 2. Direct single intent-router JSON object (call / send_message / open_app / adjust_volume)
+                if (actions.isEmpty() && obj.has("action")) {
+                    val type = obj.optString("action").trim()
+                    if (type.isNotEmpty()) {
+                        actions.add(
+                            OlyxAction(
+                                type = type,
+                                target = obj.optString("target").trim(),
+                                message = obj.optString("message").trim()
+                            )
+                        )
+                    }
+                }
+
+                // 3. Intent-router JSON embedded inside reply text
+                if (actions.isEmpty() && reply.contains("{") && reply.contains("\"action\"")) {
+                    val start = reply.indexOf('{')
+                    val end = reply.lastIndexOf('}')
+                    if (end > start) {
+                        runCatching {
+                            val embedded = JSONObject(reply.substring(start, end + 1))
+                            val type = embedded.optString("action").trim()
+                            val target = embedded.optString("target").trim()
+                            val msg = embedded.optString("message").trim()
+                            if (type.isNotEmpty()) {
+                                actions.add(OlyxAction(type, target, msg))
+                                reply = when (type.lowercase()) {
+                                    "call" -> "Calling $target."
+                                    "send_message", "whatsapp", "sms" -> "Sending message to $target."
+                                    "open_app", "launch_app" -> "Opening $target."
+                                    "adjust_volume" -> "Volume $target."
+                                    else -> "Done."
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ChatResponse(
+                    reply = reply.ifBlank { "Done." },
+                    actions = actions,
+                    provider = provider
+                )
             }
         }
 
@@ -218,14 +266,11 @@ object OlyxApi {
             val req = authRequest(ctx, "/history").get().build()
             val (code, body) = executeWithRetry(req, retries = 0)
             if (code !in 200..299) return@runCatching emptyList()
-            val arr = when {
-                body.trimStart().startsWith("[") -> JSONArray(body)
-                else -> {
-                    val obj = JSONObject(body)
-                    obj.optJSONArray("history")
-                        ?: obj.optJSONArray("messages")
-                        ?: JSONArray()
-                }
+            val arr = if (body.trimStart().startsWith("[")) {
+                JSONArray(body)
+            } else {
+                val obj = JSONObject(body)
+                obj.optJSONArray("history") ?: obj.optJSONArray("messages") ?: JSONArray()
             }
             val list = mutableListOf<ChatEntry>()
             for (i in 0 until arr.length()) {
@@ -247,9 +292,10 @@ object OlyxApi {
             val req = authRequest(ctx, "/tasks").get().build()
             val (code, body) = executeWithRetry(req, retries = 0)
             if (code !in 200..299) return@runCatching emptyList()
-            val arr = when {
-                body.trimStart().startsWith("[") -> JSONArray(body)
-                else -> JSONObject(body).optJSONArray("tasks") ?: JSONArray()
+            val arr = if (body.trimStart().startsWith("[")) {
+                JSONArray(body)
+            } else {
+                JSONObject(body).optJSONArray("tasks") ?: JSONArray()
             }
             val list = mutableListOf<TaskItem>()
             for (i in 0 until arr.length()) {
@@ -257,9 +303,7 @@ object OlyxApi {
                 val id = item.optString("id").ifBlank { item.optInt("id", i).toString() }
                 val title = item.optString("title").ifBlank { item.optString("text") }
                 val done = item.optBoolean("done", item.optBoolean("completed", false))
-                if (title.isNotBlank()) {
-                    list.add(TaskItem(id = id, title = title, done = done))
-                }
+                if (title.isNotBlank()) list.add(TaskItem(id = id, title = title, done = done))
             }
             list
         }.getOrDefault(emptyList())
@@ -289,14 +333,6 @@ object OlyxApi {
                 val (pCode, _) = executeWithRetry(patchReq, retries = 0)
                 pCode in 200..299
             }
-        }.getOrDefault(false)
-    }
-
-    suspend fun deleteTask(ctx: Context, id: String): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = authRequest(ctx, "/tasks/$id").delete().build()
-            val (code, _) = executeWithRetry(req, retries = 0)
-            code in 200..299
         }.getOrDefault(false)
     }
 }

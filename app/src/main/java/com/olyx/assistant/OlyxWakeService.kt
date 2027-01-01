@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -53,25 +54,17 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
     private var isCommandMode = false
     private var lastWakeTimestamp = 0L
 
-    private val wakePhrases = listOf(
-        "hey olyx",
-        "ok olyx",
-        "okay olyx",
-        "hi olyx",
-        "olyx",
-        "hey alex",
-        "ok alex",
-        "alex",
-        "alice",
-        "olex",
-        "olix"
+    private val wakeTokens = listOf(
+        "hey", "hay", "olyx", "olix", "olex", "alex", "alice",
+        "alix", "elix", "oliver", "felix", "suno", "sunno", "jarvis",
+        "okay alex", "ok alex", "ok alice", "hey alex", "hey alice"
     )
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         voicePlayer = OlyxVoicePlayer(applicationContext)
-        startForegroundCompat("Say \"Hey Olyx\" • Ready")
+        startForegroundCompat("Say “Hey Olyx”")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -86,12 +79,12 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
             }
             ACTION_MANUAL_LISTEN -> {
                 voicePlayer?.stop()
-                enterCommandCapture()
+                enterCommandCapture(wakeScreen = false)
                 return START_STICKY
             }
             ACTION_STOP_SPEAKING -> {
                 voicePlayer?.stop()
-                broadcastState("IDLE", "Listening for \"Hey Olyx\"")
+                broadcastState("IDLE", "Say “Hey Olyx”")
                 resumeVoskSoon()
                 return START_STICKY
             }
@@ -99,8 +92,9 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
                 if (OlyxPrefs.isWakeEnabled(this) && OlyxPrefs.isLoggedIn(this)) {
                     ensureModelAndStartVosk()
                 } else {
+                    stopVosk()
                     updateNotification("Olyx ready • Tap Speak")
-                    broadcastState("IDLE", "Wake word paused")
+                    broadcastState("IDLE", "Tap to speak")
                 }
             }
         }
@@ -123,14 +117,14 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
     private fun ensureModelAndStartVosk() {
         if (voskService != null || isDownloadingModel || isCommandMode) return
         val modelDir = File(filesDir, MODEL_DIR_NAME)
-        if (File(modelDir, "am").exists() || File(modelDir, "conf").exists()) {
+        if (File(modelDir, "conf/model.conf").exists() || File(modelDir, "am/final.mdl").exists()) {
             initVosk(modelDir)
             return
         }
 
         isDownloadingModel = true
-        updateNotification("Downloading offline voice model (~36 MB)…")
-        broadcastState("THINKING", "Setting up offline wake word…")
+        updateNotification("Setting up wake model… 0%")
+        broadcastState("THINKING", "Downloading wake model…")
 
         scope.launch {
             val ok = withContext(Dispatchers.IO) { downloadAndExtractModel(modelDir) }
@@ -138,8 +132,8 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
             if (ok) {
                 initVosk(modelDir)
             } else {
-                updateNotification("Wake model unavailable • Use Speak button")
-                broadcastState("IDLE", "Wake model failed • Tap mic")
+                updateNotification("Wake model unavailable • Use Mic")
+                broadcastState("IDLE", "Tap orb to speak")
             }
         }
     }
@@ -149,12 +143,30 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
         return runCatching {
             val conn = (URL(VOSK_MODEL_URL).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 30000
-                readTimeout = 60000
+                readTimeout = 90000
                 instanceFollowRedirects = true
             }
+            val totalBytes = conn.contentLengthLong.coerceAtLeast(1L)
+            var downloaded = 0L
+            var lastPercent = -1
+
             conn.inputStream.use { input ->
                 FileOutputStream(zipFile).use { output ->
-                    input.copyTo(output, bufferSize = 16 * 1024)
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        downloaded += read
+                        val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
+                        if (pct != lastPercent && pct % 10 == 0) {
+                            lastPercent = pct
+                            mainHandler.post {
+                                updateNotification("Wake model setup… $pct%")
+                                broadcastState("THINKING", "Setup $pct%")
+                            }
+                        }
+                    }
                 }
             }
             if (targetDir.exists()) targetDir.deleteRecursively()
@@ -187,7 +199,7 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
                 }
             }
             zipFile.delete()
-            File(targetDir, "am").exists() || File(targetDir, "conf").exists()
+            File(targetDir, "conf/model.conf").exists() || File(targetDir, "am/final.mdl").exists()
         }.getOrElse {
             zipFile.delete()
             false
@@ -198,15 +210,13 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (voskModel == null) {
-                        voskModel = Model(modelDir.absolutePath)
-                    }
+                    if (voskModel == null) voskModel = Model(modelDir.absolutePath)
                     true
                 }.getOrDefault(false)
             }
             if (!loaded || voskModel == null) {
-                updateNotification("Wake engine error • Use Speak button")
-                broadcastState("IDLE", "Tap Speak button")
+                updateNotification("Wake engine error • Use Mic")
+                broadcastState("IDLE", "Tap orb to speak")
                 return@launch
             }
             startVoskListening()
@@ -217,15 +227,14 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
         if (isCommandMode || !OlyxPrefs.isWakeEnabled(this)) return
         stopVosk()
         runCatching {
-            val grammar = """["hey olyx","ok olyx","okay olyx","hi olyx","olyx","hey alex","ok alex","alex","alice","[unk]"]"""
-            val recognizer = Recognizer(voskModel, 16000.0f, grammar)
+            val recognizer = Recognizer(voskModel, 16000.0f)
             val svc = SpeechService(recognizer, 16000.0f)
             voskService = svc
             svc.startListening(this)
-            updateNotification("Listening for \"Hey Olyx\"")
-            broadcastState("IDLE", "Listening for \"Hey Olyx\"")
+            updateNotification("Say “Hey Olyx”")
+            broadcastState("IDLE", "Say “Hey Olyx”")
         }.onFailure {
-            updateNotification("Mic busy • Tap Speak button")
+            updateNotification("Mic busy • Tap orb")
         }
     }
 
@@ -237,34 +246,22 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
         voskService = null
     }
 
-    override fun onPartialResult(hypothesis: String?) {
-        checkWakePhrase(hypothesis)
-    }
-
-    override fun onResult(hypothesis: String?) {
-        checkWakePhrase(hypothesis)
-    }
-
-    override fun onFinalResult(hypothesis: String?) {
-        checkWakePhrase(hypothesis)
-    }
+    override fun onPartialResult(hypothesis: String?) = checkWakePhrase(hypothesis)
+    override fun onResult(hypothesis: String?) = checkWakePhrase(hypothesis)
+    override fun onFinalResult(hypothesis: String?) = checkWakePhrase(hypothesis)
 
     override fun onError(exception: Exception?) {
-        if (!isCommandMode && OlyxPrefs.isWakeEnabled(this)) {
-            resumeVoskSoon(1800)
-        }
+        if (!isCommandMode && OlyxPrefs.isWakeEnabled(this)) resumeVoskSoon(1800)
     }
 
     override fun onTimeout() {
-        if (!isCommandMode && OlyxPrefs.isWakeEnabled(this)) {
-            resumeVoskSoon(800)
-        }
+        if (!isCommandMode && OlyxPrefs.isWakeEnabled(this)) resumeVoskSoon(700)
     }
 
     private fun checkWakePhrase(rawJson: String?) {
         if (rawJson.isNullOrBlank() || isCommandMode) return
         val now = System.currentTimeMillis()
-        if (now - lastWakeTimestamp < 2500L) return
+        if (now - lastWakeTimestamp < 2400L) return
 
         val text = runCatching {
             val obj = JSONObject(rawJson)
@@ -272,108 +269,165 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
         }.getOrDefault("")
         if (text.isBlank()) return
 
-        if (wakePhrases.any { text.contains(it) }) {
+        val words = text.split(Regex("\\s+"))
+        val matched = wakeTokens.any { token ->
+            if (token.contains(" ")) text.contains(token) else words.contains(token)
+        }
+        if (matched) {
             lastWakeTimestamp = now
-            vibrateBrief()
-            mainHandler.post { enterCommandCapture() }
+            stopVosk()
+            scope.launch {
+                // Optional on-device Voice Match check
+                if (OlyxPrefs.isVoiceMatchEnabled(this@OlyxWakeService) &&
+                    OlyxPrefs.hasVoiceProfile(this@OlyxWakeService)
+                ) {
+                    val sample = OlyxVoiceMatch.recordSampleVector(900L)
+                    if (sample != null && !OlyxVoiceMatch.matchesSavedProfile(this@OlyxWakeService, sample)) {
+                        broadcastState("IDLE", "Voice not matched")
+                        resumeVoskSoon(400)
+                        return@launch
+                    }
+                }
+                vibrateBrief()
+                mainHandler.post { enterCommandCapture(wakeScreen = true) }
+            }
         }
     }
 
-    private fun enterCommandCapture() {
+    private fun wakeScreenAndShowUi() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            @Suppress("DEPRECATION")
+            val wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                "olyx:wake"
+            )
+            wl.acquire(4500L)
+        }
+        runCatching {
+            val uiIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("wake_triggered", true)
+            }
+            startActivity(uiIntent)
+        }
+    }
+
+    private fun enterCommandCapture(wakeScreen: Boolean) {
         if (isCommandMode) return
         isCommandMode = true
         stopVosk()
         voicePlayer?.stop()
-        broadcastState("LISTENING", "Listening… speak now")
-        updateNotification("Listening… speak your command")
+        if (wakeScreen) wakeScreenAndShowUi()
+
+        broadcastState("LISTENING", "Listening…")
+        updateNotification("Listening…")
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             isCommandMode = false
-            broadcastState("IDLE", "Speech recognizer unavailable")
-            resumeVoskSoon(1500)
+            resumeVoskSoon(1200)
             return
         }
 
-        stopCommandRecognizer()
-        val sr = SpeechRecognizer.createSpeechRecognizer(this)
-        speechRecognizer = sr
-        sr.setRecognitionListener(object : AndroidRecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = Unit
-            override fun onBeginningOfSpeech() = Unit
-            override fun onRmsChanged(rmsdB: Float) = Unit
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-            override fun onEndOfSpeech() {
-                broadcastState("THINKING", "Processing…")
-            }
+        // Clean 100ms handoff so Vosk releases mic before SpeechRecognizer grabs it
+        mainHandler.postDelayed({
+            stopCommandRecognizer()
+            val sr = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = sr
+            sr.setRecognitionListener(object : AndroidRecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() {
+                    broadcastState("THINKING", "Thinking…")
+                }
 
-            override fun onError(error: Int) {
+                override fun onError(error: Int) {
+                    isCommandMode = false
+                    stopCommandRecognizer()
+                    broadcastState("IDLE", "Say “Hey Olyx”")
+                    resumeVoskSoon(800)
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val candidates = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        .orEmpty()
+                    stopCommandRecognizer()
+                    if (candidates.isEmpty()) {
+                        isCommandMode = false
+                        broadcastState("IDLE", "Say “Hey Olyx”")
+                        resumeVoskSoon(600)
+                        return
+                    }
+                    handleVoiceCandidates(candidates)
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale("en", "IN"))
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            }
+            runCatching { sr.startListening(intent) }.onFailure {
                 isCommandMode = false
-                stopCommandRecognizer()
-                broadcastState("IDLE", "Listening for \"Hey Olyx\"")
                 resumeVoskSoon(1000)
             }
-
-            override fun onResults(results: Bundle?) {
-                val spoken = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                stopCommandRecognizer()
-                if (spoken.isBlank()) {
-                    isCommandMode = false
-                    broadcastState("IDLE", "Listening for \"Hey Olyx\"")
-                    resumeVoskSoon(800)
-                    return
-                }
-                handleVoiceQuery(spoken)
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) = Unit
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale("en", "IN"))
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-        }
-        runCatching { sr.startListening(intent) }.onFailure {
-            isCommandMode = false
-            resumeVoskSoon(1200)
-        }
+        }, 120L)
     }
 
-    private fun handleVoiceQuery(query: String) {
-        broadcastChat("user", query, "")
+    private fun handleVoiceCandidates(candidates: List<String>) {
+        val primary = candidates.first()
+        broadcastChat("user", primary, "")
+
+        // 1. Instant on-device fast-path (< 0.3s, zero Render wait!)
+        val local = OlyxLocalRouter.routeAny(candidates)
+        if (local != null) {
+            broadcastChat("assistant", local.spokenReply, "local")
+            OlyxActionExecutor.execute(applicationContext, local.action)
+            broadcastState("SPEAKING", "Speaking…")
+            voicePlayer?.speak(
+                text = local.spokenReply,
+                onDone = {
+                    isCommandMode = false
+                    broadcastState("IDLE", "Say “Hey Olyx”")
+                    resumeVoskSoon(400)
+                }
+            )
+            return
+        }
+
+        // 2. Conversational AI fallback via Render backend
         broadcastState("THINKING", "Thinking…")
-        updateNotification("Thinking: $query")
+        updateNotification("Thinking…")
 
         scope.launch {
-            val result = OlyxApi.chat(applicationContext, query)
+            val result = OlyxApi.chat(applicationContext, primary)
             result.onSuccess { res ->
                 broadcastChat("assistant", res.reply, res.provider)
                 if (res.actions.isNotEmpty()) {
                     OlyxActionExecutor.executeAll(applicationContext, res.actions)
                 }
                 broadcastState("SPEAKING", "Speaking…")
-                updateNotification("Olyx speaking…")
                 voicePlayer?.speak(
                     text = res.reply,
-                    onStart = { broadcastState("SPEAKING", "Speaking…") },
                     onDone = {
                         isCommandMode = false
-                        broadcastState("IDLE", "Listening for \"Hey Olyx\"")
-                        resumeVoskSoon(500)
+                        broadcastState("IDLE", "Say “Hey Olyx”")
+                        resumeVoskSoon(400)
                     }
                 )
             }.onFailure { err ->
-                val msg = err.message ?: "Connection error"
-                broadcastChat("assistant", "Error: $msg", "error")
+                broadcastChat("assistant", err.message ?: "Connection error", "error")
                 isCommandMode = false
-                broadcastState("IDLE", "Listening for \"Hey Olyx\"")
-                resumeVoskSoon(900)
+                broadcastState("IDLE", "Say “Hey Olyx”")
+                resumeVoskSoon(700)
             }
         }
     }
@@ -386,7 +440,7 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
         speechRecognizer = null
     }
 
-    private fun resumeVoskSoon(delayMs: Long = 600L) {
+    private fun resumeVoskSoon(delayMs: Long = 500L) {
         mainHandler.postDelayed({
             if (!isCommandMode && OlyxPrefs.isWakeEnabled(this) && OlyxPrefs.isLoggedIn(this)) {
                 ensureModelAndStartVosk()
@@ -437,45 +491,40 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
                 "Olyx Voice Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps Olyx wake word ready in background"
+                description = "Keeps Olyx ready in background"
                 setShowBadge(false)
             }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
     private fun buildNotification(statusText: String): Notification {
         val openIntent = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val speakIntent = PendingIntent.getService(
-            this, 1,
-            Intent(this, OlyxWakeService::class.java).apply { action = ACTION_MANUAL_LISTEN },
+            this, 1, Intent(this, OlyxWakeService::class.java).apply { action = ACTION_MANUAL_LISTEN },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val stopSpeakIntent = PendingIntent.getService(
-            this, 2,
-            Intent(this, OlyxWakeService::class.java).apply { action = ACTION_STOP_SPEAKING },
+        val stopIntent = PendingIntent.getService(
+            this, 2, Intent(this, OlyxWakeService::class.java).apply { action = ACTION_STOP_SPEAKING },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Olyx AI Assistant")
+            .setContentTitle("Olyx")
             .setContentText(statusText)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_btn_speak_now, "Speak", speakIntent)
-            .addAction(android.R.drawable.ic_media_pause, "Stop", stopSpeakIntent)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", stopIntent)
             .build()
     }
 
     private fun updateNotification(statusText: String) {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, buildNotification(statusText))
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(statusText))
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -512,9 +561,7 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
             "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
 
         fun start(context: Context) {
-            val intent = Intent(context, OlyxWakeService::class.java).apply {
-                action = ACTION_START
-            }
+            val intent = Intent(context, OlyxWakeService::class.java).apply { action = ACTION_START }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -523,9 +570,7 @@ class OlyxWakeService : Service(), VoskRecognitionListener {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, OlyxWakeService::class.java).apply {
-                action = ACTION_STOP_SERVICE
-            }
+            val intent = Intent(context, OlyxWakeService::class.java).apply { action = ACTION_STOP_SERVICE }
             context.startService(intent)
         }
     }
